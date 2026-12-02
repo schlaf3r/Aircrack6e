@@ -21,6 +21,20 @@ The whole change is one commit, also available as a patch for other trees:
 [`6e/0001-osdep-linux-set-frequencies-via-nl80211-6ghz-channels.patch`](6e/0001-osdep-linux-set-frequencies-via-nl80211-6ghz-channels.patch)
 (apply with `git am`).
 
+## Install on the phone (Kali NetHunter)
+
+In the NetHunter chroot terminal, as root, paste this one line:
+
+```
+cd /root && git clone https://github.com/schlaf3r/Aircrack6e && cd Aircrack6e && ./build-6e.sh
+```
+
+To update later:
+
+```
+cd /root/Aircrack6e && git pull && ./build-6e.sh
+```
+
 ## Build and install
 
 On Kali or Debian, including the NetHunter chroot, as root:
