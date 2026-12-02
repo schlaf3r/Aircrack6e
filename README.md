@@ -1,3 +1,92 @@
+# Aircrack6e
+
+aircrack-ng with two fixes for capturing on 2.4, 5 and 6 GHz (Wi-Fi 6E) on kernels built without
+wireless extensions (`CONFIG_CFG80211_WEXT`). That includes Android GKI kernels, so Kali NetHunter on
+recent Pixels.
+
+## What's changed
+
+1. **`airodump-ng -C` (frequency hopping) works without wireless extensions.** Stock aircrack-ng sets
+   frequencies only with the `SIOCSIWFREQ` ioctl. On kernels without wireless extensions that call
+   always fails, so the startup probe rejects every frequency and airodump-ng exits with
+   `No valid frequency given`. Frequencies are now set through nl80211 (`NL80211_CMD_SET_WIPHY`), and
+   the kernel's answer is checked, so only frequencies the adapter accepts get hopped. The old ioctl
+   is still used if nl80211 isn't available.
+2. **6 GHz frequencies show Wi-Fi 6E channel numbers.** 5955 MHz is channel 1 and 7115 MHz is
+   channel 233; 5935 MHz is channel 2. 2.4 and 5 GHz numbering is unchanged.
+
+Everything else is unmodified upstream aircrack-ng at
+[`7e2256f`](https://github.com/aircrack-ng/aircrack-ng/commit/7e2256f38f3590af4c19a6ae14ed79bab02242e6).
+The whole change is one commit, also available as a patch for other trees:
+[`6e/0001-osdep-linux-set-frequencies-via-nl80211-6ghz-channels.patch`](6e/0001-osdep-linux-set-frequencies-via-nl80211-6ghz-channels.patch)
+(apply with `git am`).
+
+## Build and install
+
+On Kali or Debian, including the NetHunter chroot, as root:
+
+```
+git clone https://github.com/schlaf3r/Aircrack6e
+cd Aircrack6e
+./build-6e.sh
+```
+
+This installs to `/usr/local`, which comes ahead of the distro's aircrack-ng in `PATH`. The distro
+package stays installed. To undo, run `make uninstall` in the same directory.
+
+## Usage
+
+The interface has to be in monitor mode first; use `iw`, because airmon-ng also relies on wireless
+extensions:
+
+```
+ip link set wlan2 down && iw dev wlan2 set type monitor && ip link set wlan2 up
+
+# 6 GHz only
+airodump-ng wlan2 -C 5955-7115 -w scan6 --output-format csv,pcap
+
+# 2.4 + 5 + 6 GHz (US)
+airodump-ng wlan2 -C 2412-2462,5180-5885,5955-7115 -w scanall --output-format csv,pcap
+```
+
+For a 6E channel, the frequency is 5950 + 5 × channel MHz (channel 37 = 6135 MHz). The preferred
+scanning channels (PSC), where 6E APs announce themselves, are 5, 21, 37 … 229 (every 16th
+channel).
+
+## Known limitations
+
+- `-c` and `--band` don't take 6 GHz channels yet; use `-C` with frequencies.
+- 6 GHz beacons don't include the DS Parameter Set element that airodump-ng reads an AP's channel
+  from. The CH column for 6E APs can stay empty or `-1` until the HE Operation element (6 GHz
+  Operation Information) is parsed.
+- Only frequencies allowed by the adapter and regulatory domain are hopped. To see them:
+  `iw phy <phy> channels`
+- Injection on 6 GHz hasn't been tested.
+
+## Status
+
+Builds and installs. The new channel mapping is verified. Target setup: Kali NetHunter chroot on a
+Pixel 7 Pro (cheetah), Android 17, rooted with Magisk v31.1, GKI kernel `6.1.172-android14-11`, Alfa
+AWUS036AXML (MT7921AUN, `mt7921u`).
+On-device capture testing on that setup is in progress.
+
+## Upstream
+
+Related upstream issues:
+[#2205](https://github.com/aircrack-ng/aircrack-ng/issues/2205),
+[#2274](https://github.com/aircrack-ng/aircrack-ng/issues/2274),
+[#2584](https://github.com/aircrack-ng/aircrack-ng/issues/2584). 6 GHz by frequency was first allowed
+in [#2273](https://github.com/aircrack-ng/aircrack-ng/pull/2273).
+
+## License
+
+GPL-2.0, same as aircrack-ng (see [LICENSE](LICENSE) and [AUTHORS](AUTHORS)). This repository is not
+affiliated with the aircrack-ng project.
+
+---
+
+*The upstream aircrack-ng README follows unchanged.*
+
 # Aircrack-ng
 
 ## Badges

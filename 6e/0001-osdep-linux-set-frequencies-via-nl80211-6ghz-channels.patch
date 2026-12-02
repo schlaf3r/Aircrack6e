@@ -1,0 +1,134 @@
+From 1d7b785605a63758829b2923d45f4e42444318ca Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 03:28:34 +0000
+Subject: [PATCH] osdep/linux: set frequencies via nl80211; show 6 GHz channel
+ numbers
+
+airodump-ng -C hops by frequency through linux_set_freq(), which only
+used the wireless-extensions SIOCSIWFREQ ioctl. On kernels built
+without CONFIG_CFG80211_WEXT (Android GKI kernels, so Kali NetHunter on
+recent Pixels) that ioctl always fails, so the startup frequency probe
+rejects everything and airodump-ng exits with "No valid frequency
+given". Channel hopping (-c) already used nl80211 and was unaffected.
+
+linux_set_freq() now sends NL80211_CMD_SET_WIPHY with the exact
+frequency and waits for the kernel's ack on a dedicated netlink socket,
+so invalid frequencies are rejected during the probe and only usable
+ones (2.4, 5 and 6 GHz) are hopped. If nl80211 is unavailable it falls
+back to SIOCSIWFREQ as before.
+
+getChannelFromFrequency() maps 5935 MHz to channel 2 and 5955-7115 MHz
+to Wi-Fi 6E channels 1-233 instead of extending the 5 GHz formula.
+
+Refs aircrack-ng/aircrack-ng#2205, #2274, #2584
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_015s2ZJ4oB4haK9F4eaaMEhM
+---
+ lib/osdep/common.c |  6 ++++-
+ lib/osdep/linux.c  | 65 ++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 70 insertions(+), 1 deletion(-)
+
+diff --git a/lib/osdep/common.c b/lib/osdep/common.c
+index 134caf9..54ba865 100644
+--- a/lib/osdep/common.c
++++ b/lib/osdep/common.c
+@@ -74,7 +74,11 @@ EXPORT int getChannelFromFrequency(int frequency)
+ 	else if (frequency == 2484)
+ 		return 14;
+ 
+-	else if (frequency >= 4920 && frequency <= 6100)
++	else if (frequency == 5935)
++		return 2; /* 6 GHz channel 2 */
++	else if (frequency >= 5955 && frequency <= 7115)
++		return (frequency - 5950) / 5; /* 6 GHz (Wi-Fi 6E) channels 1..233 */
++	else if (frequency >= 4920 && frequency < 5935)
+ 		return (frequency - 5000) / 5;
+ 	else
+ 		return -1;
+diff --git a/lib/osdep/linux.c b/lib/osdep/linux.c
+index 9338c6c..e1da305 100644
+--- a/lib/osdep/linux.c
++++ b/lib/osdep/linux.c
+@@ -1086,6 +1086,58 @@ static int linux_set_channel_nl80211(struct wif * wi, int channel)
+ {
+ 	return linux_set_ht_channel_nl80211(wi, channel, CHANNEL_NO_HT);
+ }
++
++/* Set an exact frequency (MHz) through nl80211 and wait for the kernel's
++ * answer. Needed on kernels without CONFIG_CFG80211_WEXT (e.g. Android GKI),
++ * where SIOCSIWFREQ is unsupported, and for 6 GHz frequencies. Returns 0 on
++ * success, non-zero if the kernel rejected the frequency. */
++static int linux_set_freq_nl80211(struct wif * wi, int freq)
++{
++	static struct nl_sock * ack_sock = NULL;
++	struct nl_msg * msg;
++	int err;
++
++	if (state.nl80211 == NULL) return -1;
++
++	if (ack_sock == NULL)
++	{
++		ack_sock = nl_socket_alloc();
++		if (ack_sock == NULL) return -1;
++		if (genl_connect(ack_sock))
++		{
++			nl_socket_free(ack_sock);
++			ack_sock = NULL;
++			return -1;
++		}
++	}
++
++	msg = nlmsg_alloc();
++	if (!msg) return -1;
++
++	genlmsg_put(msg,
++				0,
++				0,
++				genl_family_get_id(state.nl80211),
++				0,
++				0,
++				NL80211_CMD_SET_WIPHY,
++				0);
++
++	NLA_PUT_U32(msg, NL80211_ATTR_IFINDEX, if_nametoindex(wi->wi_interface));
++	NLA_PUT_U32(msg, NL80211_ATTR_WIPHY_FREQ, (unsigned int) freq);
++	NLA_PUT_U32(msg, NL80211_ATTR_WIPHY_CHANNEL_TYPE, NL80211_CHAN_NO_HT);
++
++	err = nl_send_auto_complete(ack_sock, msg);
++	nlmsg_free(msg);
++	if (err < 0) return -1;
++
++	err = nl_wait_for_ack(ack_sock);
++	return (err < 0) ? 1 : 0;
++
++nla_put_failure:
++	nlmsg_free(msg);
++	return -1;
++}
+ #else // CONFIG_LIBNL
+ 
+ static int linux_set_channel(struct wif * wi, int channel)
+@@ -1243,6 +1295,19 @@ static int linux_set_freq(struct wif * wi, int freq)
+ 			break;
+ 	}
+ 
++#if defined(CONFIG_LIBNL)
++	{
++		int nlret = linux_set_freq_nl80211(wi, freq);
++		if (nlret == 0)
++		{
++			dev->freq = freq;
++			return (0);
++		}
++		if (nlret > 0) return (1); /* kernel said no: invalid frequency */
++		/* nlret < 0: nl80211 unavailable, fall back to wireless extensions */
++	}
++#endif
++
+ 	memset(&wrq, 0, sizeof(struct iwreq));
+ 	strncpy(wrq.ifr_name, wi_get_ifname(wi), IFNAMSIZ);
+ 	wrq.ifr_name[IFNAMSIZ - 1] = 0;
+-- 
+2.43.0
+
