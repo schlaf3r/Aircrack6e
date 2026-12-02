@@ -74,7 +74,11 @@ EXPORT int getChannelFromFrequency(int frequency)
 	else if (frequency == 2484)
 		return 14;
 
-	else if (frequency >= 4920 && frequency <= 6100)
+	else if (frequency == 5935)
+		return 2; /* 6 GHz channel 2 */
+	else if (frequency >= 5955 && frequency <= 7115)
+		return (frequency - 5950) / 5; /* 6 GHz (Wi-Fi 6E) channels 1..233 */
+	else if (frequency >= 4920 && frequency < 5935)
 		return (frequency - 5000) / 5;
 	else
 		return -1;

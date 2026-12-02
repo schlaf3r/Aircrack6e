@@ -1086,6 +1086,58 @@ static int linux_set_channel_nl80211(struct wif * wi, int channel)
 {
 	return linux_set_ht_channel_nl80211(wi, channel, CHANNEL_NO_HT);
 }
+
+/* Set an exact frequency (MHz) through nl80211 and wait for the kernel's
+ * answer. Needed on kernels without CONFIG_CFG80211_WEXT (e.g. Android GKI),
+ * where SIOCSIWFREQ is unsupported, and for 6 GHz frequencies. Returns 0 on
+ * success, non-zero if the kernel rejected the frequency. */
+static int linux_set_freq_nl80211(struct wif * wi, int freq)
+{
+	static struct nl_sock * ack_sock = NULL;
+	struct nl_msg * msg;
+	int err;
+
+	if (state.nl80211 == NULL) return -1;
+
+	if (ack_sock == NULL)
+	{
+		ack_sock = nl_socket_alloc();
+		if (ack_sock == NULL) return -1;
+		if (genl_connect(ack_sock))
+		{
+			nl_socket_free(ack_sock);
+			ack_sock = NULL;
+			return -1;
+		}
+	}
+
+	msg = nlmsg_alloc();
+	if (!msg) return -1;
+
+	genlmsg_put(msg,
+				0,
+				0,
+				genl_family_get_id(state.nl80211),
+				0,
+				0,
+				NL80211_CMD_SET_WIPHY,
+				0);
+
+	NLA_PUT_U32(msg, NL80211_ATTR_IFINDEX, if_nametoindex(wi->wi_interface));
+	NLA_PUT_U32(msg, NL80211_ATTR_WIPHY_FREQ, (unsigned int) freq);
+	NLA_PUT_U32(msg, NL80211_ATTR_WIPHY_CHANNEL_TYPE, NL80211_CHAN_NO_HT);
+
+	err = nl_send_auto_complete(ack_sock, msg);
+	nlmsg_free(msg);
+	if (err < 0) return -1;
+
+	err = nl_wait_for_ack(ack_sock);
+	return (err < 0) ? 1 : 0;
+
+nla_put_failure:
+	nlmsg_free(msg);
+	return -1;
+}
 #else // CONFIG_LIBNL
 
 static int linux_set_channel(struct wif * wi, int channel)
@@ -1242,6 +1294,19 @@ static int linux_set_freq(struct wif * wi, int freq)
 		default:
 			break;
 	}
+
+#if defined(CONFIG_LIBNL)
+	{
+		int nlret = linux_set_freq_nl80211(wi, freq);
+		if (nlret == 0)
+		{
+			dev->freq = freq;
+			return (0);
+		}
+		if (nlret > 0) return (1); /* kernel said no: invalid frequency */
+		/* nlret < 0: nl80211 unavailable, fall back to wireless extensions */
+	}
+#endif
 
 	memset(&wrq, 0, sizeof(struct iwreq));
 	strncpy(wrq.ifr_name, wi_get_ifname(wi), IFNAMSIZ);
